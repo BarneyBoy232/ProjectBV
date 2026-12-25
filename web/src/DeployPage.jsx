@@ -152,8 +152,8 @@ export default function DeployPage() {
         {devices.length === 0 ? (
           <div style={c.empty}>No devices yet — install the agent on a device and it appears here.</div>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-            <thead><tr><th style={c.th}>Device</th><th style={c.th}>Version</th><th style={c.th}>Status</th></tr></thead>
+          <table className="devices" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+            <thead><tr><th style={c.th}>Device</th><th style={c.th}>Version</th><th style={c.th}>Status</th><th style={c.th} aria-label="Actions"></th></tr></thead>
             <tbody>
               {devices.map((d) => {
                 const online = d.lastSeen && now - d.lastSeen < ONLINE_MS
@@ -173,29 +173,37 @@ export default function DeployPage() {
                       )}
                       {d.locked && (
                         <span title="Locked — tamper-proof. Nothing can touch this device until you unlock it."
-                          style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: '#ffd200', border: '1px solid #4a4420', background: '#201d0a', borderRadius: 6, padding: '2px 7px' }}>
+                          style={{ marginLeft: 8, fontSize: 11, fontWeight: 600, color: '#ffd200', border: '1px solid #4a4420', background: '#201d0a', borderRadius: 6, padding: '2px 7px', whiteSpace: 'nowrap' }}>
                           🔒 Locked
                         </span>
                       )}
                     </td>
                     <td style={c.td}>{d.version || '—'}</td>
                     <td style={c.td}>
-                      <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 8, marginRight: 7, background: online ? 'var(--ok)' : '#5a5f66' }} />
-                      {online ? 'online' : 'offline'}
-                      {!online && <span style={{ color: 'var(--dim)' }}> · last seen {ago(d.lastSeen)}</span>}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ flex: 'none', width: 8, height: 8, borderRadius: 8, background: online ? 'var(--ok)' : '#5a5f66' }} />
+                        <div>
+                          {online ? 'online' : 'offline'}
+                          {!online && <span style={{ color: 'var(--dim)' }}> · last seen {ago(d.lastSeen)}</span>}
+                        </div>
+                      </div>
                       <UpdateOutcome device={d} />
-                      <button onClick={() => onToggleLock(d)}
-                        title={d.locked ? 'Unlock this device so it can be controlled again.' : 'Lock this device: nothing can touch it until you unlock it.'}
-                        style={{ marginLeft: 12, background: d.locked ? '#201d0a' : 'none', border: `1px solid ${d.locked ? '#4a4420' : 'var(--line)'}`, color: d.locked ? '#ffd200' : 'var(--dim)', borderRadius: 7, padding: '3px 9px', cursor: 'pointer', fontSize: 12 }}>
-                        {d.locked ? 'Unlock' : 'Lock'}
-                      </button>
-                      {!online && (
-                        <button onClick={() => onRemoveDevice(d)}
-                          title="Remove this device from the list. A live agent reappears on its next check-in."
-                          style={{ marginLeft: 8, background: 'none', border: '1px solid var(--line)', color: 'var(--dim)', borderRadius: 7, padding: '3px 9px', cursor: 'pointer', fontSize: 12 }}>
-                          Remove
+                    </td>
+                    <td style={{ ...c.td, width: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        {!online && (
+                          <button onClick={() => onRemoveDevice(d)}
+                            title="Remove this device from the list. A live agent reappears on its next check-in."
+                            style={rowButton}>
+                            Remove
+                          </button>
+                        )}
+                        <button onClick={() => onToggleLock(d)}
+                          title={d.locked ? 'Unlock this device so it can be controlled again.' : 'Lock this device: nothing can touch it until you unlock it.'}
+                          style={{ ...rowButton, minWidth: 62, ...(d.locked && { background: '#201d0a', border: '1px solid #4a4420', color: '#ffd200' }) }}>
+                          {d.locked ? 'Unlock' : 'Lock'}
                         </button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 )
@@ -310,15 +318,20 @@ export default function DeployPage() {
   )
 }
 
+const rowButton = { background: 'none', border: '1px solid var(--line)', color: 'var(--dim)', borderRadius: 7, padding: '4px 10px', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' }
+
 // What the last agent update actually did on this device. Only shown when it did
 // not simply work: a device that rolled back reads as "still on the old version"
 // otherwise, which is indistinguishable from one that never got the update.
 function UpdateOutcome({ device }) {
   const result = device.lastUpdateResult
   if (!result || result === 'installed') return null
+  // The installer can give up waiting on an agent that then comes up fine. A
+  // device reporting the very version it "rolled back" from is running it.
+  if (result === 'rolled-back' && device.version === device.lastUpdateVersion) return null
   const failed = result === 'rollback-failed'
   return (
-    <div style={{ fontSize: 11, color: failed ? '#ff5c5c' : 'var(--dim)', marginTop: 3 }}>
+    <div style={{ fontSize: 11, color: failed ? '#ff5c5c' : 'var(--dim)', marginTop: 3, marginLeft: 16 }}>
       {failed
         ? `${device.lastUpdateVersion} failed AND the rollback failed — no working agent`
         : `rolled back from ${device.lastUpdateVersion}`}
