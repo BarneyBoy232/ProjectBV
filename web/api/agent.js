@@ -93,6 +93,8 @@ const P = {
   result: (d) => `from_projectbv/agentapi/results/${d}`,
   agents: () => 'from_projectbv/agentapi/agents',
   enabledAll: () => 'from_projectbv/agentapi/enabled',
+  lock: (d) => `from_projectbv/fleet/locks/${d}`,
+  locksAll: () => 'from_projectbv/fleet/locks',
   key: (h) => `from_projectbv/agentapi/keys/${h}`,
   audit: (id) => `from_projectbv/agentapi/audit/${id}`,
 }
@@ -112,6 +114,19 @@ const keyAllowsAction = (rec, a) => rec.caps === 'full' || READ_ONLY.has(a)
 
 class ScopeError extends Error {}
 
+// The dashboard's Lock button. A locked device is off limits to every key, full
+// or not, reads included. Checked on every call, so locking takes effect at once,
+// and it fails closed: if the lock cannot be read, fsGet throws and nothing is sent.
+async function assertTouchable(env, rec, device) {
+  // The id becomes part of a URL. Anything that could change the path ("../",
+  // "?", an encoded slash) would let the lock lookup and the command disagree
+  // about which device they mean.
+  if (typeof device !== 'string' || !/^[\w.-]+$/.test(device) || /^\.+$/.test(device)) throw new ScopeError('a valid device id is required')
+  if (!keyAllowsDevice(rec, device)) throw new ScopeError(`this key is not scoped to device "${device}"`)
+  const lock = await fsGet(env, P.lock(device))
+  if (lock && lock.locked === true) throw new ScopeError(`device "${device}" is locked. Nothing can touch it until the owner unlocks it on the console.`)
+}
+
 // --- device operations -----------------------------------------------------
 const ACTIONS = {
   exec: (a) => ({ cmd: 'exec', args: pick(a, ['shell', 'line', 'program', 'args', 'cwd', 'timeoutMs']) }),
@@ -127,9 +142,8 @@ async function runAction(env, rec, action, raw) {
   const spec = ACTIONS[action]
   if (!spec) throw new ScopeError(`unknown action: ${action}`)
   const device = raw.device
-  if (!device) throw new ScopeError('a device id is required')
   if (!keyAllowsAction(rec, action)) throw new ScopeError(`this key is read-only and cannot ${action}`)
-  if (!keyAllowsDevice(rec, device)) throw new ScopeError(`this key is not scoped to device "${device}"`)
+  await assertTouchable(env, rec, device)
 
   const { cmd, args } = spec(raw)
   const id = makeId()
@@ -153,7 +167,7 @@ async function poll(env, device, id, budgetMs) {
   return null
 }
 async function fetchResult(env, rec, device, id) {
-  if (!keyAllowsDevice(rec, device)) throw new ScopeError(`this key is not scoped to device "${device}"`)
+  await assertTouchable(env, rec, device)
   const d = await fsGet(env, P.result(device))
   if (d && d.id === id && d.box) {
     const result = JSON.parse(await open(env.token, d.box))
@@ -163,13 +177,15 @@ async function fetchResult(env, rec, device, id) {
   return { pending: true, id, device }
 }
 async function listDevices(env, rec) {
-  const [agents, switches] = await Promise.all([fsList(env, P.agents()), fsList(env, P.enabledAll())])
+  const [agents, switches, locks] = await Promise.all([fsList(env, P.agents()), fsList(env, P.enabledAll()), fsList(env, P.locksAll())])
+  const locked = new Set(locks.filter((l) => l.locked === true).map((l) => l.id))
   const armed = new Map(switches.map((s) => [s.id, s.enabled === true]))
   const now = Date.now()
   return agents.filter((a) => keyAllowsDevice(rec, a.id)).map((a) => ({
     device: a.id, host: a.host || a.id,
     online: a.online === true && a.lastSeen && now - a.lastSeen < ONLINE_MS,
     armed: armed.has(a.id) ? armed.get(a.id) : a.enabled === true,
+    locked: locked.has(a.id),
     agentVersion: a.version || null,
   })).sort((x, y) => x.device.localeCompare(y.device))
 }
@@ -192,7 +208,7 @@ function auditWrite(env, entry) {
 const SERVER = { name: 'projectBV Agent API', version: '2.0.0' }
 const DEVICE = { type: 'string', description: 'Target device id (its hostname in the fleet).' }
 const TOOLS = [
-  { name: 'list_devices', description: 'List the devices this key may control, with whether each is online. Call this first.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'list_devices', description: 'List the devices this key may control, with whether each is online. A locked device refuses everything until its owner unlocks it. Call this first.', inputSchema: { type: 'object', properties: {} } },
   { name: 'run_powershell', description: 'Run a PowerShell command line on the device as SYSTEM (full administrator); returns stdout, stderr and exit code. Use for installing/removing software, the registry, services, users — anything an elevated shell can do.', inputSchema: { type: 'object', properties: { device: DEVICE, line: { type: 'string' }, timeoutMs: { type: 'number' } }, required: ['device', 'line'] } },
   { name: 'run_command', description: 'Run a program directly (no shell) with args, as SYSTEM.', inputSchema: { type: 'object', properties: { device: DEVICE, program: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, cwd: { type: 'string' }, timeoutMs: { type: 'number' } }, required: ['device', 'program'] } },
   { name: 'read_file', description: 'Read a file (base64, capped at 512 KB; use run_powershell for bigger).', inputSchema: { type: 'object', properties: { device: DEVICE, path: { type: 'string' } }, required: ['device', 'path'] } },
