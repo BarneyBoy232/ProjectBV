@@ -82,6 +82,7 @@ function StrandedDevices() {
 
         const now = Date.now()
         setLost(devices.filter((d) => {
+          if (d.uninstalled) return false // gone quiet on purpose
           if (d.lastUpdateResult === 'rollback-failed') return true
           const pushed = pushedTo(d)
           if (!pushed || now - pushed < QUIET_AFTER_UPDATE_MS) return false

@@ -10,6 +10,7 @@ import (
 
 	"projectbv/internal/config"
 	"projectbv/internal/firestore"
+	"projectbv/internal/lock"
 )
 
 const (
@@ -63,6 +64,13 @@ func Run(ctx context.Context, fs *firestore.Client, hc *http.Client, deviceID, h
 			}
 			cmd, ok := readCommand(ctx, fs, deviceID)
 			if !ok || cmd.ID == "" || cmd.ID == lastHandled {
+				continue
+			}
+			// The Worker refuses locked devices too; this is the device not taking its
+			// word for it. The command is marked seen, so unlocking never runs it late.
+			if locked, err := lock.Locked(ctx, fs, deviceID); locked {
+				logger.Printf("agentapi: refused command %q: this device is locked (%v)", cmd.ID, err)
+				lastHandled = cmd.ID
 				continue
 			}
 			out, accepted := handle(ctx, cmd, lastHandledTS, logger)

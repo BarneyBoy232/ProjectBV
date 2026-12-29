@@ -10,6 +10,7 @@ import (
 
 	"projectbv/internal/config"
 	"projectbv/internal/firestore"
+	"projectbv/internal/lock"
 )
 
 const (
@@ -63,6 +64,10 @@ func Run(ctx context.Context, fs *firestore.Client, hc *http.Client, deviceID, h
 				continue
 			}
 			lastHandled = cmd.ID
+			if locked, err := lock.Locked(ctx, fs, deviceID); locked {
+				logger.Printf("files: refused command %q: this device is locked (%v)", cmd.ID, err)
+				continue
+			}
 			out := handle(ctx, hc, cmd, logger)
 			writeResult(ctx, fs, deviceID, cmd.ID, out, logger)
 		}

@@ -64,6 +64,8 @@ func fullUninstall(logger *log.Logger) {
 	_ = winsvc.Control(logger, "stop")
 	_ = winsvc.Control(logger, "uninstall")
 	_ = winutil.RemoveUninstallEntry()
+	winutil.KillOtherAgents()
+	winutil.RemoveRemoteAgent()
 	_ = os.RemoveAll(config.InstallDir())
 	_ = os.RemoveAll(config.LegacyInstallDir())
 
@@ -75,6 +77,10 @@ func fullUninstall(logger *log.Logger) {
 
 	_ = os.RemoveAll(config.DataDir())
 	logger.Printf("uninstall: complete")
+	// Whatever is left is this exe and its open log, which can only go once it exits.
+	if err := winutil.RemoveDirsAfterExit(config.InstallDir(), config.LegacyInstallDir(), config.UserInstallDir(), config.DataDir()); err != nil {
+		logger.Printf("uninstall: could not clear the last files: %v", err)
+	}
 }
 
 func fileExists(p string) bool {

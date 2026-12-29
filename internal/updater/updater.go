@@ -28,6 +28,7 @@ import (
 
 	"projectbv/internal/config"
 	"projectbv/internal/firestore"
+	"projectbv/internal/lock"
 )
 
 // ManifestCollection is the Firestore path the dashboard writes to and the
@@ -124,6 +125,15 @@ func checkOnce(ctx context.Context, fs *firestore.Client, httpClient *http.Clien
 	// swapped this binary in waits for exactly this before it stops being able to
 	// undo the swap — it decides, not us.
 	markFleetReached(logger)
+	// A locked device takes nothing: no apps, no files, no agent updates. Read after
+	// the manifest and just before acting, so a lock set a moment ago still counts.
+	if locked, err := lock.Locked(ctx, fs, deviceID); err != nil {
+		logger.Printf("updater: could not read this device's lock, so installing nothing: %v", err)
+		return
+	} else if locked {
+		logger.Printf("updater: this device is locked, so installing nothing")
+		return
+	}
 	applyManifest(ctx, httpClient, m, deviceID, logger)
 }
 
@@ -262,6 +272,9 @@ func fetchManifest(ctx context.Context, fs *firestore.Client) (Manifest, error) 
 	}
 	var m Manifest
 	for _, d := range docs {
+		if asString(d["type"]) == "uninstall" {
+			continue // not something to install; the service watches for its own
+		}
 		app := App{
 			Name:    asString(d["name"]),
 			Version: asString(d["version"]),

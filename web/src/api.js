@@ -194,13 +194,24 @@ export async function removeEntry(id) {
   await deleteDoc(doc(manifestCol, id))
 }
 
+// Ask a device to take projectBV off itself, remote tools included. It lives in the
+// manifest because only an operator can write there. The device acts within a
+// minute, and ignores the request if it is locked or the request is 15 minutes old.
+export const UNINSTALL = 'uninstall'
+export const UNINSTALL_WINDOW_MS = 15 * 60 * 1000
+export async function uninstallDevice(deviceId) {
+  await setDoc(doc(manifestCol, `projectBV-uninstall--${deviceId}`), {
+    name: 'projectBV-uninstall', version: '1', type: UNINSTALL, targets: [deviceId], requestedAt: Date.now(),
+  })
+}
+
 // Remove a device from the fleet list (a decommissioned or stale machine). Clears
-// both its heartbeat doc and its friendly label. Operator-only, enforced by rules.
+// both its heartbeat doc and its friendly label, but NOT its lock: a locked PC that
+// comes back must come back locked. Operator-only, enforced by rules.
 // A device whose agent is still alive will simply reappear on its next check-in.
 export async function removeDevice(deviceId) {
   await Promise.all([
     deleteDoc(doc(devicesCol, deviceId)).catch(() => {}),
     deleteDoc(doc(labelsCol, deviceId)).catch(() => {}),
-    deleteDoc(doc(locksCol, deviceId)).catch(() => {}),
   ])
 }

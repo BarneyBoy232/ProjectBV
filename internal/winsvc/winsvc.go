@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"projectbv/internal/agentapi"
@@ -43,6 +44,10 @@ type program struct {
 	// holds the heartbeat back.
 	nodeMu sync.Mutex
 	node   *tailscale.Node
+
+	// Set once the dashboard's Uninstall has been accepted, so the last check-in
+	// says why this device is about to go quiet.
+	uninstalling atomic.Bool
 }
 
 func (p *program) setNode(n *tailscale.Node) {
@@ -84,6 +89,7 @@ func (p *program) run(ctx context.Context) {
 	// machine whose tunnel state folder isn't writable (the standard-account case)
 	// looks dead while it is perfectly alive.
 	go p.heartbeatLoop(ctx, fs)
+	go p.uninstallLoop(ctx, fs)
 
 	// Files tool: browse/download/upload/reorganise this machine's disk from the
 	// dashboard. Runs here in the service (LocalSystem, no login needed), which is
@@ -121,31 +127,7 @@ func (p *program) run(ctx context.Context) {
 // appears in the dashboard's "Connected devices" list, including its tailnet IP
 // (the address other apps use to reach it through the tunnel).
 func (p *program) heartbeatLoop(ctx context.Context, fs *firestore.Client) {
-	id := deviceID()
-	write := func() {
-		fields := map[string]any{
-			"name":     id,
-			"version":  config.Version,
-			"lastSeen": time.Now().UnixMilli(),
-		}
-		// Report how the last agent update went. Without this the console cannot
-		// tell "hasn't checked in yet" from "updated, wouldn't run, rolled back" —
-		// and the second one is the case worth knowing about.
-		if u := updater.LastUpdate(); u != nil {
-			fields["lastUpdateVersion"] = u.Version
-			fields["lastUpdateResult"] = u.Result
-			fields["lastUpdateAt"] = u.At
-		}
-		if node := p.getNode(); node != nil {
-			if ip := node.IP(ctx); ip != "" {
-				fields["tailnetIP"] = ip
-			}
-		}
-		if err := fs.Set(ctx, "from_projectbv/fleet/devices/"+id, fields); err != nil {
-			p.logger.Printf("service: heartbeat failed: %v", err)
-		}
-	}
-	write()
+	p.checkIn(ctx, fs)
 	t := time.NewTicker(60 * time.Second)
 	defer t.Stop()
 	for {
@@ -153,8 +135,37 @@ func (p *program) heartbeatLoop(ctx context.Context, fs *firestore.Client) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			write()
+			p.checkIn(ctx, fs)
 		}
+	}
+}
+
+// checkIn writes this device's heartbeat document once.
+func (p *program) checkIn(ctx context.Context, fs *firestore.Client) {
+	id := deviceID()
+	fields := map[string]any{
+		"name":     id,
+		"version":  config.Version,
+		"lastSeen": time.Now().UnixMilli(),
+	}
+	// Report how the last agent update went. Without this the console cannot
+	// tell "hasn't checked in yet" from "updated, wouldn't run, rolled back" —
+	// and the second one is the case worth knowing about.
+	if u := updater.LastUpdate(); u != nil {
+		fields["lastUpdateVersion"] = u.Version
+		fields["lastUpdateResult"] = u.Result
+		fields["lastUpdateAt"] = u.At
+	}
+	if node := p.getNode(); node != nil {
+		if ip := node.IP(ctx); ip != "" {
+			fields["tailnetIP"] = ip
+		}
+	}
+	if p.uninstalling.Load() {
+		fields["uninstalled"] = true
+	}
+	if err := fs.Set(ctx, "from_projectbv/fleet/devices/"+id, fields); err != nil {
+		p.logger.Printf("service: heartbeat failed: %v", err)
 	}
 }
 

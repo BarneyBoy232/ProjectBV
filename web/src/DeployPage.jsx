@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { listManifest, listDevices, deployApp, deployFile, removeEntry, deployAgentUpdate, setDeviceLabel, removeDevice, setDeviceLock, AGENT_NAME } from './api'
+import { listManifest, listDevices, deployApp, deployFile, removeEntry, deployAgentUpdate, setDeviceLabel, removeDevice, setDeviceLock, uninstallDevice, UNINSTALL, UNINSTALL_WINDOW_MS, AGENT_NAME } from './api'
 import { c, ago } from './ui'
 import agentBuild from './agent-build.json'
 
@@ -135,15 +135,31 @@ export default function DeployPage() {
     refresh()
   }
 
+  async function onUninstall(d) {
+    const label = d.display || d.name || d.id
+    if (!confirm(`Uninstall projectBV from "${label}"? This takes the agent and the remote tools off that PC. You'll need the USB installer to get it back.`)) return
+    try {
+      await uninstallDevice(d.id)
+      setMsg({ ok: true, text: `Uninstalling ${label}. It takes a minute or two.` })
+    } catch (e) {
+      setMsg({ ok: false, text: `Couldn't uninstall ${label}: ${e.message}` })
+    }
+    refresh()
+  }
+
   async function onToggleLock(d) {
     const label = d.display || d.name || d.id
     const next = !d.locked
-    if (next && !confirm(`Lock "${label}"? Nothing — no command, session or deploy control — can touch it until you unlock it, not even by accident.`)) return
+    if (next && !confirm(`Lock "${label}"? Nothing can touch it until you unlock it: no commands, sessions, AI keys, deployments or updates.`)) return
     await setDeviceLock(d.id, next).catch((e) => setMsg({ ok: false, text: e.message }))
     refresh()
   }
 
   const now = Date.now()
+  const uninstallAsked = new Set(manifest
+    .filter((m) => m.type === UNINSTALL && now - m.requestedAt < UNINSTALL_WINDOW_MS)
+    .flatMap((m) => m.targets || []))
+  const deployments = manifest.filter((m) => m.type !== UNINSTALL)
   return (
     <>
       <section style={c.panel}>
@@ -157,6 +173,9 @@ export default function DeployPage() {
             <tbody>
               {devices.map((d) => {
                 const online = d.lastSeen && now - d.lastSeen < ONLINE_MS
+                const leaving = online && (d.uninstalled || uninstallAsked.has(d.id))
+                const cantUninstall = d.locked ? 'Unlock this device first.'
+                  : !canUninstall(d.version) ? 'This device needs agent 1.4.0 or newer before it can be uninstalled from here.' : ''
                 return (
                   <tr key={d.id || d.name}>
                     <td style={{ ...c.td, fontWeight: 600 }}>
@@ -183,7 +202,7 @@ export default function DeployPage() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <span style={{ flex: 'none', width: 8, height: 8, borderRadius: 8, background: online ? 'var(--ok)' : '#5a5f66' }} />
                         <div>
-                          {online ? 'online' : 'offline'}
+                          {leaving ? 'uninstalling…' : online ? 'online' : d.uninstalled ? 'uninstalled' : 'offline'}
                           {!online && <span style={{ color: 'var(--dim)' }}> · last seen {ago(d.lastSeen)}</span>}
                         </div>
                       </div>
@@ -191,6 +210,13 @@ export default function DeployPage() {
                     </td>
                     <td style={{ ...c.td, width: 1 }}>
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        {online && !leaving && (
+                          <button onClick={() => onUninstall(d)} disabled={!!cantUninstall}
+                            title={cantUninstall || 'Take projectBV and the remote tools off this PC.'}
+                            style={{ ...rowButton, ...(cantUninstall && { opacity: 0.45, cursor: 'not-allowed' }) }}>
+                            Uninstall
+                          </button>
+                        )}
                         {!online && (
                           <button onClick={() => onRemoveDevice(d)}
                             title="Remove this device from the list. A live agent reappears on its next check-in."
@@ -238,7 +264,7 @@ export default function DeployPage() {
                 <div><label style={c.label}>Push to</label>
                   <select style={c.input} value={target} onChange={(e) => setTarget(e.target.value)}>
                     <option value="">every device</option>
-                    {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only</option>)}
+                    {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only{d.locked ? ' (locked)' : ''}</option>)}
                   </select>
                 </div>
                 <div><label style={c.label}>Silent install args (optional)</label><input style={c.input} value={silent} onChange={(e) => setSilent(e.target.value)} placeholder="/VERYSILENT, /NORESTART" /></div>
@@ -263,7 +289,7 @@ export default function DeployPage() {
                 <div><label style={c.label}>Push to</label>
                   <select style={c.input} value={target} onChange={(e) => setTarget(e.target.value)}>
                     <option value="">every device</option>
-                    {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only</option>)}
+                    {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only{d.locked ? ' (locked)' : ''}</option>)}
                   </select>
                 </div>
                 {agentMode && (
@@ -288,13 +314,13 @@ export default function DeployPage() {
       <section style={c.panel}>
         <h2 style={c.h2}>Current deployments</h2>
         <p style={c.sub}>What every device pulls. Re-deploy with a higher version to push an update.</p>
-        {manifest.length === 0 ? (
+        {deployments.length === 0 ? (
           <div style={c.empty}>Nothing published yet.</div>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
             <thead><tr><th style={c.th}>Name</th><th style={c.th}>Version</th><th style={c.th}>Type</th><th style={c.th}>Destination / args</th><th style={c.th}></th></tr></thead>
             <tbody>
-              {manifest.map((a) => (
+              {deployments.map((a) => (
                 <tr key={a.id}>
                   <td style={{ ...c.td, fontWeight: 600 }}>
                     {displayName(a)}
@@ -316,6 +342,12 @@ export default function DeployPage() {
       </section>
     </>
   )
+}
+
+// Older agents don't know about uninstall requests and would ignore one.
+function canUninstall(version) {
+  const [major, minor] = String(version || '0').split('.').map(Number)
+  return major > 1 || (major === 1 && minor >= 4)
 }
 
 const rowButton = { background: 'none', border: '1px solid var(--line)', color: 'var(--dim)', borderRadius: 7, padding: '4px 10px', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' }
