@@ -38,7 +38,7 @@ service cloud.firestore {
     function verified() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
-    function em() { return request.auth.token.email; }
+    function em() { return request.auth.token.email.lower(); }
     // The one hardcoded account, so the allow-list can always be rebuilt.
     function isRoot() { return verified() && em() == 'ethan.barnacoat@gmail.com'; }
     function isMember() {
@@ -47,18 +47,6 @@ service cloud.firestore {
     }
     // Anyone allowed to operate the console: the root admin, or a listed member.
     function isOperator() { return isRoot() || isMember(); }
-
-    // ---- the lock (second layer, independent of identity) -----------------
-    // A LOCKED device is tamper-proof: no command, session, or control toggle can
-    // be written to it — by anyone, including an allow-listed operator, including
-    // by accident. It still checks in and still shows in the fleet ("linked but
-    // untouchable"). Unlocking is itself an operator action, so you must deliberately
-    // unlock before you can touch it again. Default (no lock doc) = unlocked.
-    function locked(device) {
-      return exists(/databases/$(database)/documents/from_projectbv/fleet/locks/$(device))
-        && get(/databases/$(database)/documents/from_projectbv/fleet/locks/$(device)).data.locked == true;
-    }
-    function unlocked(device) { return !locked(device); }
 
     // =======================================================================
     // projectBV — the fleet console partition
@@ -74,14 +62,10 @@ service cloud.firestore {
     // ---- deploy: what to install, and which devices are alive -------------
     match /from_projectbv/fleet/manifest/{entry} {
       allow read: if true; // agents must read it unauthenticated
-      allow create, update: if isOperator()
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['name', 'version', 'type'])
                    && request.resource.data.name is string
                    && request.resource.data.name.size() < 200;
-      // Removing a deployment. A plain `allow write` with data checks can never
-      // pass for a delete (there is no incoming data), which silently refused
-      // every Remove.
-      allow delete: if isOperator();
     }
 
     // Written by the agent's own heartbeat — no identity to check. Only an
@@ -101,9 +85,8 @@ service cloud.firestore {
       allow delete: if isOperator();
     }
 
-    // The lock switch. Operator-only to set/clear; the device (and dashboard) read
-    // it. Toggling the lock is deliberately NOT blocked by the lock itself, so an
-    // operator can always unlock.
+    // The per-device lock switch. Open to read (device + dashboard read it, and
+    // listDevices lists the collection); operator-only to set or clear.
     match /from_projectbv/fleet/locks/{device} {
       allow read: if true;
       allow write: if isOperator()
@@ -126,12 +109,12 @@ service cloud.firestore {
     // kingdom. Operator identity required.
     match /from_projectbv/remotedesk/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/remotedesk/commands/{device} {
       allow read: if true; // the device reads the command it must run
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -159,18 +142,18 @@ service cloud.firestore {
     }
     match /from_projectbv/monitor/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/monitor/commands/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
     match /from_projectbv/monitor/watch/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['nonce', 'until', 'sig']);
       allow delete: if isOperator();
     }
@@ -193,12 +176,12 @@ service cloud.firestore {
     }
     match /from_projectbv/logger/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/logger/commands/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -213,12 +196,12 @@ service cloud.firestore {
     }
     match /from_projectbv/files/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/files/commands/{device} {
       allow read: if true;
-      allow write: if isOperator() && unlocked(device)
+      allow write: if isOperator()
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -229,37 +212,75 @@ service cloud.firestore {
                    && request.resource.data.box.size() < 900000;
     }
 
+
     // ---- agent api partition ----------------------------------------------
-    // The Agent API is the one tool whose signing secret is NOT in the dashboard
-    // bundle — it lives only in the device binary and the Agent API Worker. So,
-    // unlike the tools above, a valid HMAC signature is itself the gate: only the
-    // Worker can mint a command this device will run. Command writes therefore do
-    // NOT require an operator identity (an unsigned/forged command is refused by the
-    // device, and `ts` is signed so a captured command cannot be replayed with a
-    // fresh timestamp). The dangerous master control — ARMING a device — still
-    // requires an allow-listed operator, so nothing runs until the operator opts a
-    // device in from the console.
+    // Two locks. The device checks the signature, but that secret ships inside the
+    // installer, so it cannot be trusted alone. These rules are the second lock: a
+    // command is only accepted together with a valid AI key (see passes below). Keys and
+    // arming are operator-only writes; the function never writes either.
     match /from_projectbv/agentapi/agents/{device} {
       allow read: if true;
       allow write: if request.resource.data.size() < 30;
     }
     match /from_projectbv/agentapi/enabled/{device} {
       allow read: if true;
-      // `until` is the optional auto-expiry (epoch ms, 0 = never); operator-only like
-      // the rest of the arm switch.
       allow write: if isOperator()
                    && request.resource.data.keys().hasOnly(['enabled', 'ts', 'until']);
     }
+    // True when `key` is a real AI key (its hash is a record an operator minted) that
+    // has not expired and covers this device. Same checks as web/api/agent.js.
+    function aiKeyRecord(key) {
+      return get(/databases/$(database)/documents/from_projectbv/agentapi/keys/$(hashing.sha256(key).toHexString().lower())).data;
+    }
+    function aiKeyAllows(key, device) {
+      let rec = aiKeyRecord(key);
+      return (rec.get('expiresAt', 0) == 0 || rec.expiresAt > request.time.toMillis())
+        && (rec.devices == 'all' || device in rec.devices);
+    }
+    function aiPass(device) {
+      return getAfter(/databases/$(database)/documents/from_projectbv/agentapi/passes/$(device)).data;
+    }
+    function aiDeviceLocked(device) {
+      return exists(/databases/$(database)/documents/from_projectbv/fleet/locks/$(device))
+        && get(/databases/$(database)/documents/from_projectbv/fleet/locks/$(device)).data.locked == true;
+    }
     match /from_projectbv/agentapi/commands/{device} {
-      allow read: if true; // the device reads the command it must run
+      allow read: if true;
       allow write: if request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
-                   && request.resource.data.sig is string;
+                   && request.resource.data.sig is string
+                   && aiPass(device).id == request.resource.data.id
+                   && aiPass(device).sig == request.resource.data.sig
+                   && aiKeyAllows(aiPass(device).key, device)
+                   && (aiKeyRecord(aiPass(device).key).caps == 'full'
+                       || request.resource.data.cmd in ['read', 'list', 'info'])
+                   && !aiDeviceLocked(device);
+    }
+    // The pass. A command only counts if the same request also writes the AI key it was
+    // sent with here. Nobody can read this back, and the function blanks the key straight
+    // after. The signing secret alone is NOT enough: it ships inside the installer.
+    match /from_projectbv/agentapi/passes/{device} {
+      allow read: if false;
+      allow write: if request.resource.data.keys().hasOnly(['key', 'id', 'sig'])
+                   && request.resource.data.key is string
+                   && request.resource.data.id is string && request.resource.data.id.size() < 100
+                   && request.resource.data.sig is string && request.resource.data.sig.size() < 100
+                   && (request.resource.data.key == ''
+                       || aiKeyAllows(request.resource.data.key, device));
     }
     match /from_projectbv/agentapi/results/{device} {
       allow read: if true;
       allow write: if request.resource.data.keys().hasAll(['id', 'box'])
                    && request.resource.data.box is string
                    && request.resource.data.box.size() < 900000;
+    }
+    match /from_projectbv/agentapi/keys/{hash} {
+      allow get: if true;
+      allow list: if isOperator();
+      allow write: if isOperator();
+    }
+    match /from_projectbv/agentapi/audit/{entry} {
+      allow read: if isOperator();
+      allow create: if request.resource.data.size() < 30;
     }
 
     // =======================================================================
@@ -271,6 +292,132 @@ service cloud.firestore {
     }
     match /from_runik-77e07/{document=**} {
       allow read, write: if true;
+    }
+
+    // =======================================================================
+    // Racing (Wahroonga Adventist School MTB squad race times)
+    // rewritten 2026-10-21: codes are checked by these rules, not by a server
+    // =======================================================================
+    // There are no accounts. A code is a short string that grants permission,
+    // which is what was asked for. It works because a rule can read a document
+    // the browser cannot:
+    //
+    //   secrets/*   hold the hash of each code. No browser can read them.
+    //   sessions/*  hold the hash of what someone just typed. They can write
+    //               their own and nobody, including them, can read it back.
+    //
+    // A protected write then asks: does the hash in your session match the
+    // hash in the secret? The code is verified without ever being readable.
+    //
+    // Reading the site needs nothing at all.
+    match /from_racing/all {
+
+      function racingSession() {
+        return get(/databases/$(database)/documents/from_racing/all/sessions/$(request.auth.uid)).data;
+      }
+      function racingHasSession() {
+        return request.auth != null &&
+               exists(/databases/$(database)/documents/from_racing/all/sessions/$(request.auth.uid));
+      }
+      function racingSecret(id) {
+        return get(/databases/$(database)/documents/from_racing/all/secrets/$(id)).data;
+      }
+      function racingSecretExists(id) {
+        return exists(/databases/$(database)/documents/from_racing/all/secrets/$(id));
+      }
+
+      function racingIsTeacher() {
+        return racingHasSession() &&
+               racingSecretExists('teacher') &&
+               racingSession().hash == racingSecret('teacher').hash;
+      }
+
+      // The rider this browser proved it is, or '' if it proved nothing.
+      function racingRiderId() {
+        return racingHasSession() && 'riderId' in racingSession()
+          ? racingSession().riderId
+          : '';
+      }
+      function racingIsRider(riderId) {
+        return riderId != '' &&
+               racingRiderId() == riderId &&
+               racingSecretExists('rider_' + riderId) &&
+               racingSession().hash == racingSecret('rider_' + riderId).hash;
+      }
+
+      // --- the secrets themselves -----------------------------------------
+      // Never readable by anyone. The teacher writes them; the one exception
+      // is a rider turning their one-time setup code into a code of their own.
+      match /secrets/{id} {
+        allow read: if false;
+
+        // The first teacher claims the empty project. After that it takes a
+        // teacher to change it.
+        allow create: if request.auth != null && id == 'teacher';
+        allow create: if racingIsTeacher();
+
+        allow update: if racingIsTeacher() ||
+          (racingHasSession() &&
+           racingSession().hash == resource.data.setupHash &&
+           request.resource.data.hash is string &&
+           request.resource.data.setupHash == null);
+
+        allow delete: if racingIsTeacher();
+      }
+
+      // --- what this browser has proved ------------------------------------
+      // You may write your own and nobody may read any of them, which is what
+      // makes a typed code provable without being exposed.
+      match /sessions/{uid} {
+        allow read: if false;
+        allow write: if request.auth != null && request.auth.uid == uid;
+      }
+
+      // --- finding out which you are ---------------------------------------
+      // Nothing can read a secret, so the app cannot simply look up whether a
+      // code was the teacher's. It writes here instead: the write succeeds
+      // only for a teacher, so succeeding is the answer.
+      match /probeTeacher/{uid} {
+        allow read: if false;
+        allow write: if request.auth != null && request.auth.uid == uid && racingIsTeacher();
+      }
+      match /probeRider/{uid} {
+        allow read: if false;
+        allow write: if request.auth != null && request.auth.uid == uid &&
+                        racingIsRider(racingRiderId());
+      }
+
+      // --- the data ---------------------------------------------------------
+      // Anyone may look. Changing anything takes a code.
+      match /riders/{id} {
+        allow read:  if true;
+        allow write: if racingIsTeacher();
+      }
+
+      match /groups/{id} {
+        allow read:  if true;
+        allow write: if racingIsTeacher();
+      }
+
+      match /trails/{id} {
+        allow read:  if true;
+        allow write: if racingIsTeacher();
+      }
+
+      // Times are the teacher's record. Anyone can look; only the teacher writes.
+      match /times/{id} {
+        allow read:  if true;
+        allow write: if racingIsTeacher();
+      }
+
+      // A rider owns their own milestones. The teacher can manage anyone's.
+      match /milestones/{id} {
+        allow read: if true;
+        allow create: if racingIsTeacher() ||
+                         racingIsRider(request.resource.data.riderId);
+        allow update, delete: if racingIsTeacher() ||
+                         racingIsRider(resource.data.riderId);
+      }
     }
 
     // Anything not named above is closed.

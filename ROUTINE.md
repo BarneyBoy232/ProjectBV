@@ -12,6 +12,8 @@
   Verify: `wrangler deploy` succeeded and GET / on the Worker URL returns `ok:true`.
 
 - Redeploy Firestore rules — whenever firestore.rules changed.
+  Compare with the live rules first and add to those: Runic and Racing share them, and
+  the live copy has been ahead of this file before.
   Verify: `firebase deploy --only firestore:rules` reported success.
 
 - Rebuild + push the agent to the fleet — whenever code under internal/ or cmd/ that

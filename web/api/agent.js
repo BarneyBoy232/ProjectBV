@@ -3,9 +3,10 @@
 // This is the whole backend: an AI (Claude Code, as an MCP connector) presents an
 // ak_live_ key; this function validates it against Firestore, signs a command with
 // the shared secret, relays it over the device bus, and returns the sealed result
-// decrypted. The signing secret lives ONLY here (a Vercel env var) and in the device
-// agent — never in the browser — so a valid signature is itself proof a command came
-// from here. Keys are minted in the dashboard (operator, Google sign-in) straight
+// decrypted. The signing secret lives here (a Vercel env var) and in the device agent,
+// and the agent's installer is downloadable, so a signature alone proves nothing. The
+// Firestore rules also demand the AI key with every command.
+// Keys are minted in the dashboard (operator, Google sign-in) straight
 // into Firestore; this function only ever READS a key to check it.
 //
 // Config comes from Vercel env vars so nothing secret or key-shaped is committed:
@@ -80,6 +81,13 @@ async function fsSet(env, path, fields) {
   const r = await fetch(fsUrl(env, path), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: encFields(fields) }) })
   if (!r.ok) throw new Error(`firestore set ${r.status}`)
 }
+// Several documents in one all-or-nothing write.
+async function fsCommit(env, docs) {
+  const root = `projects/${env.pid}/databases/(default)/documents`
+  const writes = docs.map(([path, fields]) => ({ update: { name: `${root}/${path}`, fields: encFields(fields) } }))
+  const r = await fetch(`https://firestore.googleapis.com/v1/${root}:commit?key=${env.key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ writes }) })
+  if (!r.ok) throw new Error(`firestore commit ${r.status}`)
+}
 async function fsList(env, collection) {
   const r = await fetch(fsUrl(env, collection))
   if (r.status === 404) return []
@@ -90,6 +98,7 @@ async function fsList(env, collection) {
 
 const P = {
   command: (d) => `from_projectbv/agentapi/commands/${d}`,
+  pass: (d) => `from_projectbv/agentapi/passes/${d}`,
   result: (d) => `from_projectbv/agentapi/results/${d}`,
   agents: () => 'from_projectbv/agentapi/agents',
   enabledAll: () => 'from_projectbv/agentapi/enabled',
@@ -106,7 +115,7 @@ async function resolveKey(env, presented) {
   const rec = await fsGet(env, P.key(await sha256hex(presented.trim())))
   if (!rec) return null
   if (rec.expiresAt && Date.now() > rec.expiresAt) return null
-  return rec
+  return { ...rec, presented: presented.trim() }
 }
 const keyAllowsDevice = (rec, d) => rec.devices === 'all' || (Array.isArray(rec.devices) && rec.devices.includes(d))
 const READ_ONLY = new Set(['list_devices', 'read', 'list', 'info'])
@@ -149,10 +158,15 @@ async function runAction(env, rec, action, raw) {
   const id = makeId()
   const ts = Date.now()
   const sig = await commandSig(env.token, { id, cmd, ts, args })
-  await fsSet(env, P.command(device), { id, cmd, ts, args, sig })
+  // The database accepts a command only alongside the AI key it was sent with, because
+  // the signing secret also ships in the installer. Blank the key once it has been
+  // checked, so the database never keeps a usable one. Nobody can read it meanwhile.
+  await fsCommit(env, [[P.pass(device), { key: rec.presented, id, sig }], [P.command(device), { id, cmd, ts, args, sig }]])
+  const blanked = fsSet(env, P.pass(device), { key: '', id, sig }).catch(() => {})
 
   const budget = Math.min((Number(args.timeoutMs) || 120000) + 15000, 115000)
   const result = await poll(env, device, id, budget)
+  await blanked
   auditWrite(env, { ts, device, action, keyId: rec.id, keyLabel: rec.label, summary: summarise(action, args), ok: result ? result.ok !== false : null, pending: !result, outcome: result ? briefOutcome(result) : undefined })
   if (!result) return { pending: true, id, device, note: 'still running — fetch with get_result using this id' }
   return result
