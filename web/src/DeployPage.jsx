@@ -87,8 +87,8 @@ export default function DeployPage() {
     e.preventDefault()
     if (!file) { setMsg({ ok: false, text: 'Choose a file first.' }); return }
     if (agentMode) {
-      const where = target ? target : `all ${devices.length} devices`
-      if (!confirm(`Push the fleet agent (${agentBuild.version}) to ${where}? Each restarts its agent as it updates.`)) return
+      const where = target ? (devices.find((d) => (d.id || d.name) === target)?.display || target) : `all ${devices.length} device${devices.length === 1 ? '' : 's'}`
+      if (!confirm(`Update the fleet agent to ${agentBuild.version} on ${where}? Each restarts its agent as it updates.`)) return
     } else if (!name || !version) {
       setMsg({ ok: false, text: 'Name and version are required.' }); return
     } else if (kind === 'file' && !dest) {
@@ -249,10 +249,13 @@ export default function DeployPage() {
           {[['app', 'App (installer)'], ['file', 'File']].map(([k, label]) => {
             // Two tabs: run an installer, or put a file on the device. The fleet
             // agent is not a third thing — it is a file, recognised from the file.
+            // Once an agent file is picked the tabs do nothing (the agent block shows
+            // either way), so they go inert rather than sit lit and clickable.
             const on = kind === k
             return (
-              <button key={k} type="button" onClick={() => setKind(k)}
-                style={{ background: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-ink)' : 'var(--dim)', border: 0, padding: '7px 16px', borderRadius: 7, cursor: 'pointer', fontWeight: on ? 600 : 400 }}>
+              <button key={k} type="button" onClick={() => setKind(k)} disabled={agentMode}
+                title={agentMode ? 'An agent file is selected — it is pushed as the fleet agent, not as an installer or file.' : undefined}
+                style={{ background: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-ink)' : 'var(--dim)', border: 0, padding: '7px 16px', borderRadius: 7, cursor: agentMode ? 'not-allowed' : 'pointer', fontWeight: on ? 600 : 400, opacity: agentMode ? 0.4 : 1 }}>
                 {label}
               </button>
             )
