@@ -134,14 +134,14 @@ export default function DeployPage() {
 
   async function onRemoveDevice(d) {
     const label = d.display || d.name || d.id
-    if (!confirm(`Remove "${label}" from the fleet? If its agent is still alive it will reappear on its next check-in.`)) return
+    if (!confirm(`Remove "${label}" from the console?\n\nThis clears it from the list now — it does NOT uninstall the agent. If that PC's agent is still installed it will reappear (still locked) at its next check-in. Fully removing the agent needs the machine online and the current agent build's remote Uninstall.`)) return
     await removeDevice(d.id)
     refresh()
   }
 
   async function onUninstall(d) {
     const label = d.display || d.name || d.id
-    if (!confirm(`Uninstall projectBV from "${label}"? This takes the agent and the remote tools off that PC. You'll need the USB installer to get it back.`)) return
+    if (!confirm(`Uninstall projectBV from "${label}"?\n\nThis takes the agent and the remote tools off that PC — anything an AI is running on it right now stops. You'll need the USB installer to get it back.`)) return
     try {
       await uninstallDevice(d.id)
       setMsg({ ok: true, text: `Uninstalling ${label}. It takes a minute or two.` })
