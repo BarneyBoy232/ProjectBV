@@ -33,6 +33,7 @@ export default function FilesPage() {
         {devices.length === 0 ? <div style={c.empty}>No devices yet.</div> : devices.map((d) => {
           const on = selected === d.id
           const label = !d.hasAgent ? 'needs agent update'
+            : d.locked ? '🔒 locked'
             : !d.agentOnline ? `offline · ${ago(d.agentLastSeen)}`
             : d.enabled ? 'ready' : 'switched off'
           return (
@@ -229,6 +230,15 @@ function Explorer({ device, onChanged }) {
       setNote({ text: `${(r.entries || []).length} match(es) under ${path}` })
     } catch (e) { setNote({ bad: true, text: e.message }) }
     finally { setBusy(false) }
+  }
+
+  if (device.locked) {
+    return (
+      <div style={c.panel}>
+        <h2 style={c.h2}>🔒 Locked</h2>
+        <div style={{ ...c.sub, marginTop: 6 }}>{device.name} is locked on the Deploy page. Unlock it there to use Files on it.</div>
+      </div>
+    )
   }
 
   if (!canUse) {

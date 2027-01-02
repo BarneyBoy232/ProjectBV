@@ -21,6 +21,9 @@ export function DevicePanel({ device, queued = null, onChanged }) {
   // the change immediately so Enable/Disable feels responsive.
   const [enabledOverride, setEnabledOverride] = useState(null)
   const isEnabled = enabledOverride !== null ? enabledOverride : device.enabled
+  // A device locked on the Deploy page refuses every control write in the rules.
+  // Show it as locked rather than an active switch that would write then snap back.
+  const locked = !!device.locked
 
   // Close the ⋯ menu on any click elsewhere (including a tab switch) — otherwise it
   // hangs open over the content until you re-click ⋯. Deferred a tick so the click
@@ -47,6 +50,7 @@ export function DevicePanel({ device, queued = null, onChanged }) {
   // before it is installed, while it is offline, any time. The agent reads the switch
   // the moment it comes up.
   async function toggleEnabled(on) {
+    if (locked) return
     setMenuOpen(false)
     setEnabledOverride(on) // reflect immediately
     try { await setEnabled(device.id, on) } catch (e) { setEnabledOverride(null); setPing({ ok: false, text: e.message }) }
@@ -54,7 +58,7 @@ export function DevicePanel({ device, queued = null, onChanged }) {
 
   const status = !device.hasAgent
     ? (queued ? 'install queued — the device picks it up at its next check-in' : 'Remote not installed on this device')
-    : device.agentOnline ? `agent online · ${isEnabled ? 'enabled' : 'switched off'}` : `agent offline · last seen ${ago(device.agentLastSeen)}`
+    : device.agentOnline ? `agent online · ${locked ? '🔒 locked' : isEnabled ? 'enabled' : 'switched off'}` : `agent offline · last seen ${ago(device.agentLastSeen)}`
 
   return (
     <>
@@ -72,9 +76,11 @@ export function DevicePanel({ device, queued = null, onChanged }) {
             {ping && <span style={{ fontSize: 12, color: ping.ok ? 'var(--ok)' : '#ff5c5c', overflowWrap: 'anywhere' }}>{ping.ok ? '✓ ' : '✕ '}{ping.text}</span>}
             {/* Always available: a device can be switched on before its agent arrives. */}
             <button
-              style={{ ...(isEnabled ? c.ghost : c.primary), padding: '9px 16px', minWidth: 138, fontWeight: 650 }}
+              disabled={locked}
+              title={locked ? 'Locked on the Deploy page. Unlock it there to control this device.' : undefined}
+              style={{ ...(isEnabled ? c.ghost : c.primary), padding: '9px 16px', minWidth: 138, fontWeight: 650, ...(locked ? { opacity: 0.5, cursor: 'not-allowed' } : null) }}
               onClick={() => toggleEnabled(!isEnabled)}>
-              {isEnabled ? 'Disable control' : 'Enable control'}
+              {locked ? '🔒 Locked' : isEnabled ? 'Disable control' : 'Enable control'}
             </button>
             <button style={{ ...c.ghost, opacity: device.agentOnline && !pinging ? 1 : 0.5 }} disabled={!device.agentOnline || pinging} onClick={doPing}>{pinging ? 'Pinging…' : 'Ping'}</button>
             <button style={{ ...c.ghost, padding: '8px 12px' }} onClick={() => setMenuOpen((v) => !v)} aria-label="More actions">⋯</button>
@@ -93,7 +99,12 @@ export function DevicePanel({ device, queued = null, onChanged }) {
         )}
       </section>
 
-      {!device.hasAgent ? (
+      {locked ? (
+        <section style={c.panel}>
+          <h2 style={c.h2}>🔒 Locked</h2>
+          <p style={c.sub}>This device is locked on the Deploy page. Unlock it there to control it from here.</p>
+        </section>
+      ) : !device.hasAgent ? (
         <InstallOnDevice device={device} queued={queued} onChanged={onChanged} />
       ) : !device.agentOnline ? (
         <div style={c.empty}>The agent on this device is offline — actions are unavailable until it checks back in.</div>

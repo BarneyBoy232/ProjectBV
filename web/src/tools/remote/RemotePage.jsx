@@ -41,6 +41,7 @@ export default function RemotePage() {
             const on = selected === d.id
             const label = !d.hasAgent
               ? (queuedFor(d.id) ? 'installing…' : 'not installed')
+              : d.locked ? '🔒 locked'
               : d.agentOnline ? `online · ${d.enabled ? 'enabled' : 'off'}` : `agent offline · ${ago(d.agentLastSeen)}`
             return (
               <button key={d.id} onClick={() => setSelected(d.id)}

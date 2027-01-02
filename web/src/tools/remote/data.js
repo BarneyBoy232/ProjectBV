@@ -21,11 +21,12 @@ function toMillis(v) {
 // can be switched on before its agent has ever checked in, and the console has to
 // show that rather than pretend the device is off.
 export async function loadDevices() {
-  const [fleetSnap, agentSnap, switchSnap, labelSnap] = await Promise.all([
+  const [fleetSnap, agentSnap, switchSnap, labelSnap, lockSnap] = await Promise.all([
     getDocs(collection(db, ...FLEET_DEVICES)),
     getDocs(collection(db, ...PATHS.agents())),
     getDocs(collection(db, ...PATHS.enabledAll())),
     getDocs(collection(db, 'from_projectbv', 'fleet', 'labels')),
+    getDocs(collection(db, 'from_projectbv', 'fleet', 'locks')),
   ])
   const agents = new Map()
   agentSnap.forEach((d) => agents.set(d.id, d.data()))
@@ -35,6 +36,9 @@ export async function loadDevices() {
   // raw hostnames while Task Manager/Logger/Files showed the label, so the same machine
   // looked like two — read the same labels so a device reads identically everywhere.
   const labels = new Map(labelSnap.docs.map((d) => [d.id, (d.data() || {}).label || '']))
+  // A device's lock (set on the Deploy page). A locked device refuses every control
+  // write in the rules, so each tool shows it as locked rather than an active switch.
+  const lockedById = new Map(lockSnap.docs.map((d) => [d.id, (d.data() || {}).locked === true]))
   const now = Date.now()
   // The switch is the operator's intent and wins; the heartbeat is what the agent
   // last reported, used only where no switch has ever been set.
@@ -53,13 +57,14 @@ export async function loadDevices() {
       agentOnline: !!(a && a.online && agentSeen && now - agentSeen < ONLINE_MS),
       agentLastSeen: agentSeen,
       enabled: isEnabled(d.id, a),
+      locked: lockedById.get(d.id) === true,
     }
   })
   agentSnap.forEach((d) => {
     if (rows.some((r) => r.id === d.id)) return
     const a = d.data()
     const agentSeen = toMillis(a.lastSeen)
-    rows.push({ id: d.id, name: labels.get(d.id) || a.host || d.id, fleetOnline: false, hasAgent: true, agentOnline: !!(a.online && agentSeen && now - agentSeen < ONLINE_MS), agentLastSeen: agentSeen, enabled: isEnabled(d.id, a) })
+    rows.push({ id: d.id, name: labels.get(d.id) || a.host || d.id, fleetOnline: false, hasAgent: true, agentOnline: !!(a.online && agentSeen && now - agentSeen < ONLINE_MS), agentLastSeen: agentSeen, enabled: isEnabled(d.id, a), locked: lockedById.get(d.id) === true })
   })
   rows.sort((x, y) => x.name.localeCompare(y.name))
   return rows

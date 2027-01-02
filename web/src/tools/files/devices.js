@@ -16,11 +16,12 @@ function toMillis(v) {
 }
 
 export async function loadDevices() {
-  const [fleetSnap, agentSnap, switchSnap, labelSnap, remoteKnown] = await Promise.all([
+  const [fleetSnap, agentSnap, switchSnap, labelSnap, lockSnap, remoteKnown] = await Promise.all([
     getDocs(collection(db, ...FLEET_DEVICES)),
     getDocs(collection(db, ...PATHS.agents())),
     getDocs(collection(db, ...PATHS.enabledAll())),
     getDocs(collection(db, 'from_projectbv', 'fleet', 'labels')),
+    getDocs(collection(db, 'from_projectbv', 'fleet', 'locks')),
     loadRemoteKnownDevices(),
   ])
 
@@ -29,6 +30,9 @@ export async function loadDevices() {
   const switches = new Map()
   switchSnap.forEach((d) => switches.set(d.id, !!(d.data() || {}).enabled))
   const labels = new Map(labelSnap.docs.map((d) => [d.id, (d.data() || {}).label || '']))
+  // A device's lock (set on the Deploy page). A locked device refuses every control
+  // write in the rules, so the tool shows it as locked rather than an active switch.
+  const lockedById = new Map(lockSnap.docs.map((d) => [d.id, (d.data() || {}).locked === true]))
 
   const now = Date.now()
   // The switch is the operator's stated intent and wins. The agent's own `enabled`
@@ -49,6 +53,7 @@ export async function loadDevices() {
       agentLastSeen: seen,
       version: (a && a.version) || null,
       enabled: isOn(id, a),
+      locked: lockedById.get(id) === true,
     }
   }
 

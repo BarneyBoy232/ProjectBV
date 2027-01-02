@@ -23,7 +23,7 @@ export default function LoggerPage() {
   const online = devices.filter((d) => d.agentOnline).length
 
   async function toggle(on) {
-    if (!device) return
+    if (!device || device.locked) return
     setBusy(true)
     try { await setEnabled(device.id, on); await refresh() } finally { setBusy(false) }
   }
@@ -42,6 +42,7 @@ export default function LoggerPage() {
           const on = selected === d.id
           const label = !d.hasAgent
             ? 'needs agent update'
+            : d.locked ? '🔒 locked'
             : d.agentOnline ? `online · ${d.enabled ? 'on' : 'off'}` : `agent offline · ${ago(d.agentLastSeen)}`
           return (
             <button key={d.id} onClick={() => setSelected(d.id)}
@@ -56,6 +57,11 @@ export default function LoggerPage() {
       <main style={{ minWidth: 0 }}>
         {!device ? (
           <div style={{ ...c.empty, marginTop: 40 }}>Pick a device on the left to watch it.</div>
+        ) : device.locked ? (
+          <div style={c.panel}>
+            <h2 style={c.h2}>🔒 Locked</h2>
+            <p style={{ ...c.sub, marginTop: 8 }}>{device.name} is locked on the Deploy page. Unlock it there to use Logger on it.</p>
+          </div>
         ) : !device.hasAgent ? (
           <div style={c.panel}>
             <h2 style={c.h2}>{device.name}</h2>

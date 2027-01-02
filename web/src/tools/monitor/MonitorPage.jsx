@@ -61,6 +61,7 @@ export default function MonitorPage() {
         {devices.length === 0 ? <div style={c.empty}>No devices yet.</div> : devices.map((d) => {
           const on = selected === d.id
           const label = !d.hasAgent ? 'needs agent update'
+            : d.locked ? '🔒 locked'
             : !d.agentOnline ? `offline · ${ago(d.agentLastSeen)}`
             : d.enabled ? (d.streaming ? 'streaming' : 'ready') : 'switched off'
           return (
@@ -176,8 +177,16 @@ function DeviceMonitor({ device, onChanged }) {
     return undefined
   }
 
-  const toggle = async (on) => { await setEnabled(device.id, on); onChanged?.() }
+  const toggle = async (on) => { if (device.locked) return; await setEnabled(device.id, on); onChanged?.() }
 
+  if (device.locked) {
+    return (
+      <div style={c.panel}>
+        <h2 style={{ ...c.h2, fontSize: 16, margin: '0 0 6px' }}>🔒 Locked</h2>
+        <p style={c.sub}>{device.name} is locked on the Deploy page. Unlock it there to use Task Manager on it.</p>
+      </div>
+    )
+  }
   if (!device.hasAgent) {
     return <div style={c.panel}>No Task Manager agent on {device.name}. It ships in the BV Remote installer — push the current build from the Remote tool.</div>
   }
