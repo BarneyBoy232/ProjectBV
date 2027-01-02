@@ -36,12 +36,14 @@ export function DevicePanel({ device, queued = null, onChanged }) {
   }, [menuOpen])
 
   async function doPing() {
+    if (locked) return
     setPinging(true); setPing(null)
     try { const r = await runCommand(device.id, CMD.PING, {}, 10000); setPing({ ok: r.ok, text: `${r.output} · ${ago(r.ts)}` }) }
     catch (e) { setPing({ ok: false, text: e.message }) }
     setPinging(false)
   }
   async function reboot() {
+    if (locked) return
     if (!window.confirm(`Reboot ${device.name}? It restarts in ~5 seconds and drops offline until it's back.`)) return
     try { await runCommand(device.id, CMD.REBOOT, {}, 10000); setPing({ ok: true, text: 'reboot command sent' }) }
     catch (e) { setPing({ ok: false, text: e.message }) }
@@ -82,15 +84,22 @@ export function DevicePanel({ device, queued = null, onChanged }) {
               onClick={() => toggleEnabled(!isEnabled)}>
               {locked ? '🔒 Locked' : isEnabled ? 'Disable control' : 'Enable control'}
             </button>
-            <button style={{ ...c.ghost, opacity: device.agentOnline && !pinging ? 1 : 0.5 }} disabled={!device.agentOnline || pinging} onClick={doPing}>{pinging ? 'Pinging…' : 'Ping'}</button>
-            <button style={{ ...c.ghost, padding: '8px 12px' }} onClick={() => setMenuOpen((v) => !v)} aria-label="More actions">⋯</button>
-            {menuOpen && (
-              <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: 6, zIndex: 10, minWidth: 170, boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
-                <button onClick={() => { setMenuOpen(false); reboot() }} disabled={!device.agentOnline || !isEnabled}
-                  style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, color: '#ff5c5c', padding: '8px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 13, opacity: device.agentOnline && isEnabled ? 1 : 0.5 }}>
-                  Reboot device
-                </button>
-              </div>
+            {/* A locked device shows no live actions — only the disabled Locked button
+                above. The rules reject any command to it anyway; this stops the
+                dashboard presenting Ping/Reboot as live on a machine it can't drive. */}
+            {!locked && (
+              <>
+                <button style={{ ...c.ghost, opacity: device.agentOnline && !pinging ? 1 : 0.5 }} disabled={!device.agentOnline || pinging} onClick={doPing}>{pinging ? 'Pinging…' : 'Ping'}</button>
+                <button style={{ ...c.ghost, padding: '8px 12px' }} onClick={() => setMenuOpen((v) => !v)} aria-label="More actions">⋯</button>
+                {menuOpen && (
+                  <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 6, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: 6, zIndex: 10, minWidth: 170, boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
+                    <button onClick={() => { setMenuOpen(false); reboot() }} disabled={!device.agentOnline || !isEnabled}
+                      style={{ display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 0, color: '#ff5c5c', padding: '8px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 13, opacity: device.agentOnline && isEnabled ? 1 : 0.5 }}>
+                      Reboot device
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -102,7 +111,7 @@ export function DevicePanel({ device, queued = null, onChanged }) {
       {locked ? (
         <section style={c.panel}>
           <h2 style={c.h2}>🔒 Locked</h2>
-          <p style={c.sub}>This device is locked on the Deploy page. Unlock it there to control it from here.</p>
+          <p style={c.sub}>{device.name} is locked on the Deploy page. Unlock it there to use Remote on it.</p>
         </section>
       ) : !device.hasAgent ? (
         <InstallOnDevice device={device} queued={queued} onChanged={onChanged} />

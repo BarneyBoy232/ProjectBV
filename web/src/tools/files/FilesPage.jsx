@@ -236,7 +236,7 @@ function Explorer({ device, onChanged }) {
     return (
       <div style={c.panel}>
         <h2 style={c.h2}>🔒 Locked</h2>
-        <div style={{ ...c.sub, marginTop: 6 }}>{device.name} is locked on the Deploy page. Unlock it there to use Files on it.</div>
+        <p style={c.sub}>{device.name} is locked on the Deploy page. Unlock it there to use Files on it.</p>
       </div>
     )
   }

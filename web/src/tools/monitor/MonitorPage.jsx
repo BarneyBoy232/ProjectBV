@@ -182,7 +182,7 @@ function DeviceMonitor({ device, onChanged }) {
   if (device.locked) {
     return (
       <div style={c.panel}>
-        <h2 style={{ ...c.h2, fontSize: 16, margin: '0 0 6px' }}>🔒 Locked</h2>
+        <h2 style={c.h2}>🔒 Locked</h2>
         <p style={c.sub}>{device.name} is locked on the Deploy page. Unlock it there to use Task Manager on it.</p>
       </div>
     )

@@ -60,7 +60,7 @@ export default function LoggerPage() {
         ) : device.locked ? (
           <div style={c.panel}>
             <h2 style={c.h2}>🔒 Locked</h2>
-            <p style={{ ...c.sub, marginTop: 8 }}>{device.name} is locked on the Deploy page. Unlock it there to use Logger on it.</p>
+            <p style={c.sub}>{device.name} is locked on the Deploy page. Unlock it there to use Logger on it.</p>
           </div>
         ) : !device.hasAgent ? (
           <div style={c.panel}>
