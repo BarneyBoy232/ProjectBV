@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { listManifest, listDevices, deployApp, deployFile, removeEntry, deployAgentUpdate, setDeviceLabel, removeDevice, setDeviceLock, uninstallDevice, UNINSTALL, UNINSTALL_WINDOW_MS, AGENT_NAME } from './api'
 import { c, ago } from './ui'
 import agentBuild from './agent-build.json'
@@ -51,6 +51,10 @@ export default function DeployPage() {
   const [rename, setRename] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
+  // Enter and blur would both save a rename — the same write twice. Enter now just
+  // blurs the field, so the single onBlur save runs; Escape sets this so the blur it
+  // triggers saves nothing. Reset whenever a rename is (re)opened.
+  const renameCancel = useRef(false)
 
   async function refresh() {
     try {
@@ -182,11 +186,11 @@ export default function DeployPage() {
                       {renaming === (d.id || d.name) ? (
                         <input autoFocus style={{ ...c.input, padding: '4px 8px' }} value={rename}
                           onChange={(e) => setRename(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') onRename(d.id || d.name); if (e.key === 'Escape') setRenaming(null) }}
-                          onBlur={() => onRename(d.id || d.name)} />
+                          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { renameCancel.current = true; setRenaming(null) } }}
+                          onBlur={() => { if (renameCancel.current) { renameCancel.current = false; return } onRename(d.id || d.name) }} />
                       ) : (
                         <span style={{ cursor: 'pointer' }} title={d.name}
-                          onClick={() => { setRenaming(d.id || d.name); setRename(d.label || '') }}>
+                          onClick={() => { renameCancel.current = false; setRenaming(d.id || d.name); setRename(d.label || '') }}>
                           {d.display || d.name}
                         </span>
                       )}
@@ -256,7 +260,31 @@ export default function DeployPage() {
         </div>
         <form onSubmit={onDeploy}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            {kind === 'app' ? (
+            {agentMode ? (
+              // A file named like the agent IS the fleet agent, whichever tab you're
+              // on. Show exactly that — the installer fields (name, version, install-as,
+              // destination) don't apply — so an agent file can never masquerade as an
+              // ordinary per-device install.
+              <>
+                <FilePicker file={file} onPick={setFile} />
+                <div style={{ gridColumn: '1/-1', background: '#201d0a', border: '1px solid #4a4420', borderRadius: 9, padding: '12px 14px', color: '#ffd200', fontSize: 13, lineHeight: 1.5 }}>
+                  <strong>This is the fleet agent ({agentBuild.version}).</strong> It will be sent to{' '}
+                  <strong>{target ? (devices.find((d) => (d.id || d.name) === target)?.display || target) : `all ${devices.length} device${devices.length === 1 ? '' : 's'}`}</strong>
+                  {' '}and each restarts its agent as it updates. The installer fields don't apply to an agent update.
+                </div>
+                <div style={{ gridColumn: '1/-1' }}><label style={c.label}>Push to</label>
+                  <select style={c.input} value={target} onChange={(e) => setTarget(e.target.value)}>
+                    <option value="">every device</option>
+                    {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only{d.locked ? ' (locked)' : ''}</option>)}
+                  </select>
+                </div>
+                <div style={{ gridColumn: '1/-1' }}>
+                  <label style={c.label}>Plain .exe URL (only agents below 1.1.0 need this)</label>
+                  <input style={c.input} value={publishedUrl} onChange={(e) => setPublishedUrl(e.target.value)}
+                    placeholder="https://github.com/you/repo/releases/download/v1.1.0/projectBV-key.exe" />
+                </div>
+              </>
+            ) : kind === 'app' ? (
               <>
                 <FilePicker file={file} onPick={setFile} />
                 <div><label style={c.label}>Name (unique)</label><input style={c.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="AcmeTool" /></div>
@@ -279,26 +307,15 @@ export default function DeployPage() {
             ) : (
               <>
                 <FilePicker file={file} onPick={setFile} />
-                {!agentMode && (
-                  <>
-                    <div><label style={c.label}>Name (unique)</label><input style={c.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="AcmeTool" /></div>
-                    <div><label style={c.label}>Version</label><input style={c.input} value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.2.0" /></div>
-                    <div style={{ gridColumn: '1/-1' }}><label style={c.label}>Destination path on the device</label><input style={c.input} value={dest} onChange={(e) => setDest(e.target.value)} placeholder="C:\\ProgramData\\MyApp\\config.json" /></div>
-                  </>
-                )}
+                <div><label style={c.label}>Name (unique)</label><input style={c.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="AcmeTool" /></div>
+                <div><label style={c.label}>Version</label><input style={c.input} value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.2.0" /></div>
+                <div style={{ gridColumn: '1/-1' }}><label style={c.label}>Destination path on the device</label><input style={c.input} value={dest} onChange={(e) => setDest(e.target.value)} placeholder="C:\\ProgramData\\MyApp\\config.json" /></div>
                 <div><label style={c.label}>Push to</label>
                   <select style={c.input} value={target} onChange={(e) => setTarget(e.target.value)}>
                     <option value="">every device</option>
                     {devices.map((d) => <option key={d.id || d.name} value={d.id || d.name}>{d.display || d.name} only{d.locked ? ' (locked)' : ''}</option>)}
                   </select>
                 </div>
-                {agentMode && (
-                  <div style={{ gridColumn: '1/-1' }}>
-                    <label style={c.label}>Plain .exe URL (only agents below 1.1.0 need this)</label>
-                    <input style={c.input} value={publishedUrl} onChange={(e) => setPublishedUrl(e.target.value)}
-                      placeholder="https://github.com/you/repo/releases/download/v1.1.0/projectBV-key.exe" />
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -317,7 +334,7 @@ export default function DeployPage() {
         {deployments.length === 0 ? (
           <div style={c.empty}>Nothing published yet.</div>
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+          <table className="deployments" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
             <thead><tr><th style={c.th}>Name</th><th style={c.th}>Version</th><th style={c.th}>Type</th><th style={c.th}>Destination / args</th><th style={c.th}></th></tr></thead>
             <tbody>
               {deployments.map((a) => (

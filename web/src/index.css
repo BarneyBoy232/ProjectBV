@@ -28,4 +28,15 @@ a{color:var(--accent)}
   .devices td:nth-child(2) { grid-area: 1 / 2; text-align: right; color: var(--dim); }
   .devices td:nth-child(3) { grid-area: 2 / 1; margin-top: 6px; }
   .devices td:nth-child(4) { grid-area: 2 / 2; margin-top: 6px; }
+
+  /* Current deployments: same card treatment so the five columns don't overflow
+     a phone. Name + Remove share the top row; version/type/destination stack under. */
+  .deployments thead { display: none; }
+  .deployments tr { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 3px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .deployments td { padding: 0 !important; border: 0 !important; width: auto !important; }
+  .deployments td:nth-child(1) { grid-area: 1 / 1; }
+  .deployments td:nth-child(5) { grid-area: 1 / 2; text-align: right !important; }
+  .deployments td:nth-child(2) { grid-area: 2 / 1; color: var(--dim); }
+  .deployments td:nth-child(3) { grid-area: 2 / 2; text-align: right; color: var(--dim); }
+  .deployments td:nth-child(4) { grid-area: 3 / 1 / auto / span 2; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
 }

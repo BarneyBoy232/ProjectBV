@@ -104,7 +104,7 @@ function StrandedDevices() {
   return (
     <div style={{ background: '#3a1414', borderBottom: '1px solid #ff5c5c', color: '#ffd7d7', padding: '12px 24px', fontSize: 13 }}>
       <strong>{lost.length === 1 ? '1 device has not checked in since an agent update' : `${lost.length} devices have not checked in since an agent update`}</strong>
-      {' — '}{lost.map((d) => d.name || d.id).join(', ')}
+      {' — '}{lost.slice(0, 4).map((d) => d.name || d.id).join(', ')}{lost.length > 4 ? ` and ${lost.length - 4} more` : ''}
       {'. '}Switched off would look the same. If they stay silent, they may have no working agent — which cannot be fixed from here, only by running the installer on them.
     </div>
   )
