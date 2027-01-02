@@ -62,10 +62,14 @@ service cloud.firestore {
     // ---- deploy: what to install, and which devices are alive -------------
     match /from_projectbv/fleet/manifest/{entry} {
       allow read: if true; // agents must read it unauthenticated
-      allow write: if isOperator()
+      allow create, update: if isOperator()
                    && request.resource.data.keys().hasAll(['name', 'version', 'type'])
                    && request.resource.data.name is string
                    && request.resource.data.name.size() < 200;
+      // Removing a deployment. A plain `allow write` with data checks can never
+      // pass for a delete (there is no incoming data), which silently refused
+      // every Remove.
+      allow delete: if isOperator();
     }
 
     // Written by the agent's own heartbeat — no identity to check. Only an
@@ -109,12 +113,12 @@ service cloud.firestore {
     // kingdom. Operator identity required.
     match /from_projectbv/remotedesk/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/remotedesk/commands/{device} {
       allow read: if true; // the device reads the command it must run
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -142,18 +146,18 @@ service cloud.firestore {
     }
     match /from_projectbv/monitor/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/monitor/commands/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
     match /from_projectbv/monitor/watch/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasAll(['nonce', 'until', 'sig']);
       allow delete: if isOperator();
     }
@@ -176,12 +180,12 @@ service cloud.firestore {
     }
     match /from_projectbv/logger/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/logger/commands/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -196,12 +200,12 @@ service cloud.firestore {
     }
     match /from_projectbv/files/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasOnly(['enabled', 'ts']);
     }
     match /from_projectbv/files/commands/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasAll(['id', 'cmd', 'ts', 'sig'])
                    && request.resource.data.sig is string;
     }
@@ -224,7 +228,7 @@ service cloud.firestore {
     }
     match /from_projectbv/agentapi/enabled/{device} {
       allow read: if true;
-      allow write: if isOperator()
+      allow write: if isOperator() && !aiDeviceLocked(device)
                    && request.resource.data.keys().hasOnly(['enabled', 'ts', 'until']);
     }
     // True when `key` is a real AI key (its hash is a record an operator minted) that
